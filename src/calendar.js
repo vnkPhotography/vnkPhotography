@@ -22,12 +22,12 @@ const MONTHS = ["January","February","March","April","May","June","July","August
 
 export const CALENDAR = {
   year: YEAR,
-  ready: false,
+  ready: true,
 
   pdf: `VNK_Calendar_${YEAR}.pdf`,            // light version: phones, WhatsApp, screens
-  pdfSize: "5 MB",
+  pdfSize: "4 MB",
   printPdf: `VNK_Calendar_${YEAR}_print.pdf`, // print quality ("" = hide the link)
-  printSize: "21 MB",
+  printSize: "20 MB",
 
   pages: [
     { file: "cover.jpg", label: "Cover" },
