@@ -508,7 +508,7 @@ function CalendarViewer({ pages, start, onClose }) {
           </span>
         </div>
       </div>
-      <button className="lb-close" onClick={onClose} aria-label="Close">×</button>
+      <button className="lb-close" onClick={(e) => { e.stopPropagation(); onClose(); }} aria-label="Close">×</button>
     </div>
   );
 }
@@ -530,7 +530,7 @@ function WallPreview({ pages, year, onOpen }) {
         <span className="wall-paperlight" />
         <img className="wall-binding" src={calSrc("wall-binding.png")} alt="" width={1600} height={1200} />
       </button>
-      <figcaption>On the wall · printed at A3, 29.7 × 42 cm</figcaption>
+      <figcaption>Tap the calendar to turn its pages · printed at A3, 29.7 × 42 cm</figcaption>
     </figure>
   );
 }
@@ -544,7 +544,11 @@ function CalendarPage({ sub }) {
     window.history.pushState({ calendarViewer: true }, "", `#calendar/${c.pages[i].slug}`);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
+  const closing = useRef(false);
+  useEffect(() => { closing.current = false; }, [sub]);
   const close = useCallback(() => {
+    if (closing.current) return;
+    closing.current = true;
     if (window.history.state?.calendarViewer) window.history.back();
     else {
       window.history.replaceState(null, "", "#calendar");
@@ -570,8 +574,11 @@ function CalendarPage({ sub }) {
         <p>Free to download and print. Tap any page to turn through the calendar.</p>
       </div>
       <div className="cal-actions">
+        <button className="btn btn-solid" onClick={() => open(0)}>
+          View the calendar
+        </button>
         <a className="btn" href={calSrc(c.pdf)} download={c.pdf}>
-          Download calendar <span>PDF · {c.pdfSize}</span>
+          Download <span>PDF · {c.pdfSize}</span>
         </a>
         {c.printPdf && (
           <a className="cal-print" href={calSrc(c.printPdf)} download={c.printPdf}>
@@ -580,9 +587,16 @@ function CalendarPage({ sub }) {
         )}
       </div>
       <p className="cal-tip">For printing: single-sided, A3 for full size, or A4 with “fit to page”.</p>
+      <button
+        className="cal-more"
+        onClick={() => document.getElementById("cal-pages")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+      >
+        See all {c.pages.length} pages <span aria-hidden="true">↓</span>
+      </button>
       </div>
       <WallPreview pages={c.pages} year={c.year} onOpen={open} />
       </div>
+      <h2 className="cal-grid-title" id="cal-pages">All {c.pages.length} pages</h2>
       <div className="cal-grid">
         {c.pages.map((p, i) => (
           <button key={p.file} className="cal-page" onClick={() => open(i)} aria-label={`Open ${p.label}`}>

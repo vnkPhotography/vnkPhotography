@@ -298,7 +298,25 @@ img { display: block; max-width: 100%; }
 .cal-tip { margin: calc(-1 * clamp(18px, 3vw, 36px)) 0 clamp(32px, 5vw, 56px); font-size: 0.8rem; color: var(--muted); }
 
 /* Calendar page: intro on the left, the calendar on a wall on the right */
-.cal-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: clamp(32px, 6vw, 96px); align-items: center; margin-bottom: clamp(48px, 7vw, 96px); }
+.page:has(.cal-top) { padding-top: clamp(96px, 9vw, 132px); }
+.cal-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: clamp(32px, 6vw, 96px); align-items: center; margin-bottom: clamp(40px, 5vw, 72px); }
+/* the wall never gets taller than the screen, so the pages below start to show */
+.cal-top .wall { width: 100%; max-width: calc((100svh - 230px) * 4 / 3); min-width: 280px; justify-self: end; }
+.btn-solid { background: var(--ink); color: var(--bg); }
+.btn-solid:hover { background: transparent; color: var(--ink); }
+.cal-more {
+  display: flex; width: fit-content; gap: 8px; margin-top: clamp(22px, 3vw, 34px); text-align: left;
+  font-size: 0.72rem; letter-spacing: 0.14em; text-transform: uppercase;
+  padding-bottom: 3px; border-bottom: 1px solid var(--line); transition: border-color 0.2s ease;
+}
+.cal-more:hover { border-color: var(--ink); }
+.cal-more span { animation: nudge 2.4s ease-in-out 1.2s 3; }
+@keyframes nudge { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(3px); } }
+.cal-grid-title {
+  margin: 0 0 clamp(18px, 2.5vw, 28px); padding-top: 12px;
+  font-family: var(--sans); font-weight: 500; font-size: 0.72rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted);
+  scroll-margin-top: 90px;
+}
 .cal-top .page-head { margin-bottom: clamp(28px, 4vw, 44px); }
 .cal-top .cal-tip { margin: 0; }
 .wall { margin: 0; }
@@ -456,6 +474,7 @@ img { display: block; max-width: 100%; }
   .wp-grid.mobile { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .split { grid-template-columns: 1fr; }
   .cal-top { grid-template-columns: 1fr; }
+  .cal-top .wall { max-width: none; min-width: 0; justify-self: stretch; }
   .hero-cal { letter-spacing: 0.1em; font-size: 0.68rem; }
   .page-img-wrap { position: static; }
   .footer { gap: 20px; flex-wrap: wrap; }
@@ -463,5 +482,5 @@ img { display: block; max-width: 100%; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .fade, .lightbox, .cal-viewer, .new-dot { transition: none; animation: none; }
+  .fade, .lightbox, .cal-viewer, .new-dot, .cal-more span { transition: none; animation: none; }
 }
