@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { photos, HERO, WALLPAPERS, wallpaperName, WALLPAPER_SIZE } from "./photos.js";
 import { CALENDAR } from "./calendar.js";
+import { createPageCurl } from "./pageCurl.js";
 
 /* ------------------------------------------------------------------
  * SETTINGS — everything personal lives here.
@@ -21,6 +22,11 @@ const srcSet = (f) => `${small(f)} 1200w, ${full(f)} 2400w`;
 const PAGES = ["calendar", "downloads", "about", "contact", "privacy"];
 const email = () => `${EMAIL_USER}@${EMAIL_DOMAIN}`;
 const calSrc = (f) => `${BASE}calendar/${f}`;
+// true while the calendar is new (see `newUntil` in calendar.js)
+const CAL_IS_NEW = CALENDAR.ready && CALENDAR.newUntil &&
+  new Date() <= new Date(CALENDAR.newUntil[0], CALENDAR.newUntil[1] - 1, CALENDAR.newUntil[2], 23, 59);
+const NewDot = () => <i className="new-dot" aria-hidden="true" />;
+
 const NAV = [
   ["gallery", "Gallery"],
   ["calendar", "Calendar"],
@@ -95,6 +101,7 @@ function Header({ page, overHero, onGallery }) {
         aria-expanded={open}
       >
         {open ? "Close" : "Menu"}
+        {!open && CAL_IS_NEW && page !== "calendar" && <NewDot />}
       </button>
       <nav className={`nav ${open ? "is-open" : ""}`}>
         {NAV.map(([id, label]) => (
@@ -105,6 +112,12 @@ function Header({ page, overHero, onGallery }) {
             className={page === id ? "is-active" : ""}
           >
             {label}
+            {id === "calendar" && CAL_IS_NEW && page !== "calendar" && (
+              <>
+                <NewDot />
+                <span className="sr-only"> (new)</span>
+              </>
+            )}
           </a>
         ))}
       </nav>
@@ -129,6 +142,12 @@ function Hero() {
       <div className="hero-text">
         <h1>{NAME}</h1>
         <p>{TAGLINE}</p>
+        {CAL_IS_NEW && (
+          <a className="hero-cal" href="#calendar">
+            <NewDot />
+            <span>The {CALENDAR.year} calendar is ready to download</span>
+          </a>
+        )}
       </div>
     </section>
   );
@@ -288,11 +307,250 @@ function Lightbox({ list, index, setIndex, onClose, view = photoView }) {
 /* ------------------------------------------------------------------
  * Pages
  * ---------------------------------------------------------------- */
-const calendarView = { src: (p) => calSrc(p.file), title: (p) => p.label, text: () => "" };
+/* ------------------------------------------------------------------
+ * Calendar viewer — pages turn like real paper on a wall calendar:
+ * the sheet bends and rolls upward over the top edge.
+ * Phones: drag a sheet up (next) or down (back), or swipe sideways.
+ * Computers: click the sheet, the ‹ › arrows, or the arrow keys.
+ * ---------------------------------------------------------------- */
+const TURN_MS = 850;
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
-function CalendarPage() {
-  const [open, setOpen] = useState(null);
+function CalendarViewer({ pages, start, onClose }) {
+  const n = pages.length;
+  const [index, setIndex] = useState(start);
+  const [turnDir, setTurnDir] = useState(0); // while turning: 1 = next, -1 = back
+  const [hint, setHint] = useState(true);
+  const stage = useRef(null);
+  const canvas = useRef(null);
+  const curl = useRef(null);
+  const imgs = useRef(new Map());
+  const drag = useRef(null);
+  const busy = useRef(false);
+  const idx = useRef(start);
+  useEffect(() => { idx.current = index; }, [index]);
+  const reduce = useMemo(() => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches, []);
+  const touch = useMemo(() => window.matchMedia?.("(pointer: coarse)").matches, []);
+
+  // Load every sheet once, so the paper can be drawn the moment a turn starts.
+  const img = useCallback((p) => {
+    const src = calSrc(p.file);
+    let im = imgs.current.get(src);
+    if (!im) { im = new Image(); im.src = src; imgs.current.set(src, im); }
+    return im;
+  }, []);
+  useEffect(() => {
+    [0, 1, -1, 2].forEach((d) => pages[index + d] && img(pages[index + d]));
+  }, [index, pages, img]);
+
+  useEffect(() => {
+    if (!reduce && canvas.current) curl.current = createPageCurl(canvas.current);
+    const c = curl.current;
+    return () => c?.dispose();
+  }, [reduce]);
+
+  const canGo = useCallback((d) => idx.current + d >= 0 && idx.current + d < n, [n]);
+
+  // Draw one moment of a turn. p: 0 = the front sheet lies flat, 1 = it has gone over the top.
+  const paint = useCallback((dir, p, a) => {
+    const i = idx.current;
+    const front = img(pages[dir === 1 ? i : i - 1]);
+    const base = img(pages[dir === 1 ? i + 1 : i]);
+    curl.current.draw({ front, base, rect: stage.current.getBoundingClientRect(), p, a });
+  }, [img, pages]);
+
+  const ready = useCallback((dir) => {
+    if (!curl.current) return false;
+    const i = idx.current;
+    const a = img(pages[i]), b = img(pages[i + dir]);
+    return a.complete && a.naturalWidth > 0 && b.complete && b.naturalWidth > 0;
+  }, [img, pages]);
+
+  // Settle at the end of a turn (or fall back if it was not finished).
+  const settle = useCallback((dir, done) => {
+    if (done) setIndex((i) => i + dir);
+    setTurnDir(0);
+    busy.current = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => curl.current?.clear()));
+  }, []);
+
+  // Animate the progress from one value to another.
+  const run = useCallback((dir, from, to, a, done) => {
+    const ms = Math.max(220, TURN_MS * Math.abs(to - from));
+    const t0 = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / ms);
+      paint(dir, from + (to - from) * ease(t), a);
+      if (t < 1) requestAnimationFrame(step);
+      else settle(dir, done);
+    };
+    requestAnimationFrame(step);
+  }, [paint, settle]);
+
+  const go = useCallback((dir, a = -0.12 * dir) => {
+    if (busy.current || !canGo(dir)) return;
+    setHint(false);
+    if (!ready(dir)) { setIndex((i) => i + dir); return; } // no WebGL or not loaded: just change
+    busy.current = true;
+    setTurnDir(dir);
+    // next: the current sheet rolls up and away; back: the previous sheet rolls down into place
+    if (dir === 1) run(1, 0, 1, a, true);
+    else run(-1, 1, 0, a, true);
+  }, [canGo, ready, run]);
+
+  // Keep the address in step (…/#calendar/july), so a month can be shared.
+  useEffect(() => {
+    window.history.replaceState(window.history.state, "", `#calendar/${pages[index].slug}`);
+  }, [index, pages]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape") onClose();
+      if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(e.key)) { e.preventDefault(); go(1); }
+      if (["ArrowLeft", "ArrowUp", "PageUp"].includes(e.key)) { e.preventDefault(); go(-1); }
+    };
+    window.addEventListener("keydown", onKey);
+    document.body.classList.add("no-scroll");
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.classList.remove("no-scroll");
+    };
+  }, [go, onClose]);
+
+  // ---- turning with a finger (or the mouse) ----
+  const onDown = (e) => {
+    if (busy.current) return;
+    drag.current = { x: e.clientX, y: e.clientY, t: performance.now(), axis: null, dir: 0, p: 0, a: 0 };
+    stage.current?.setPointerCapture?.(e.pointerId);
+  };
+  const onMove = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    const r = stage.current.getBoundingClientRect();
+    if (!d.axis) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 10) return;
+      d.axis = Math.abs(dy) >= Math.abs(dx) ? "y" : "x";
+      if (d.axis === "y") {
+        d.dir = dy < 0 ? 1 : -1;
+        if (!canGo(d.dir) || !ready(d.dir)) { d.axis = "none"; return; }
+        setHint(false);
+        busy.current = true;
+        setTurnDir(d.dir);
+      }
+    }
+    if (d.axis !== "y") return;
+    // the corner under the finger leads, so the paper bends a little diagonally
+    d.a = Math.max(-0.3, Math.min(0.3, -((e.clientX - r.left) / r.width - 0.5) * 0.5));
+    const { d0, dEnd } = curl.current.geometry(r.width, r.height, d.a);
+    const moved = Math.min(1, Math.max(0, (Math.abs(dy) * 1.1) / (d0 - dEnd)));
+    d.p = d.dir === 1 ? moved : 1 - moved;
+    paint(d.dir, d.p, d.a);
+  };
+  const onUp = (e) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (d.axis === "y") {
+      const speed = Math.abs(dy) / Math.max(1, performance.now() - d.t);
+      const moved = d.dir === 1 ? d.p : 1 - d.p;
+      const done = moved > 0.25 || speed > 0.5;
+      const target = d.dir === 1 ? (done ? 1 : 0) : (done ? 0 : 1);
+      const finish = (dir, ok) => settle(dir, ok);
+      if (Math.abs(target - d.p) < 0.01) finish(d.dir, done);
+      else run(d.dir, d.p, target, d.a, done);
+    } else if (d.axis === "x") {
+      if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1);
+    } else if (!d.axis) {
+      // a simple tap or click: left part of the sheet = back, the rest = next
+      const r = stage.current.getBoundingClientRect();
+      go(e.clientX - r.left < r.width * 0.3 ? -1 : 1);
+    }
+  };
+  const onCancel = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (d?.axis === "y") run(d.dir, d.p, d.dir === 1 ? 0 : 1, d.a, false);
+  };
+
+  // During a turn the sheet underneath is shown; the canvas draws the paper on top.
+  const cur = pages[index];
+  const shown = turnDir === 1 ? pages[index + 1] : cur;
+
+  return (
+    <div className="cal-viewer" role="dialog" aria-modal="true" aria-label={`Calendar ${CALENDAR.year}`} onClick={onClose}>
+      <canvas ref={canvas} className="cv-gl" aria-hidden="true" />
+      <div className="cv-wrap" onClick={(e) => e.stopPropagation()}>
+        <div
+          ref={stage}
+          className="cv-stage"
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerCancel={onCancel}
+        >
+          <img key={reduce ? shown.file : "sheet"} className={reduce ? "cv-sheet cv-fade" : "cv-sheet"} src={calSrc(shown.file)} alt={shown.label} draggable={false} />
+        </div>
+
+        <div className="cv-info">
+          <span className="cv-label">{cur.label}</span>
+          {cur.place && <span className="cv-place">{cur.place}</span>}
+          <div className="lb-nav">
+            <button onClick={() => go(-1)} disabled={index === 0} aria-label="Previous page"><Chevron dir={-1} /></button>
+            <span>{index + 1} / {n}</span>
+            <button onClick={() => go(1)} disabled={index === n - 1} aria-label="Next page"><Chevron dir={1} /></button>
+          </div>
+          <span className={`cv-hint ${hint ? "" : "is-gone"}`}>
+            {touch ? "Swipe up to turn the page" : "Click the page or use the arrow keys"}
+          </span>
+        </div>
+      </div>
+      <button className="lb-close" onClick={onClose} aria-label="Close">×</button>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------
+ * "On the wall": the calendar hanging on a wall. The wall, the binding and the
+ * hanger are two pictures in public/calendar (wall-bg.jpg, wall-binding.png);
+ * the month sheet sits between them, so in 2027 it shows the current month.
+ * ---------------------------------------------------------------- */
+function WallPreview({ pages, year, onOpen }) {
+  const now = new Date();
+  const i = now.getFullYear() === year ? now.getMonth() + 1 : 1; // pages[0] is the cover
+  const p = pages[i];
+  return (
+    <figure className="wall">
+      <button className="wall-room" onClick={() => onOpen(i)} aria-label={`Open ${p.label}`}>
+        <img className="wall-bg" src={calSrc("wall-bg.jpg")} alt="" width={1600} height={1200} />
+        <FadeImg className="wall-sheet" src={calSrc(p.file)} width={1240} height={1754} alt={`${p.label} hanging on a wall`} loading="lazy" />
+        <span className="wall-paperlight" />
+        <img className="wall-binding" src={calSrc("wall-binding.png")} alt="" width={1600} height={1200} />
+      </button>
+      <figcaption>On the wall · printed at A3, 29.7 × 42 cm</figcaption>
+    </figure>
+  );
+}
+
+function CalendarPage({ sub }) {
   const c = CALENDAR;
+  const openAt = c.ready ? c.pages.findIndex((p) => p.slug === sub) : -1;
+
+  // Opening adds a step to the browser history, so the phone's back button closes the viewer.
+  const open = (i) => {
+    window.history.pushState({ calendarViewer: true }, "", `#calendar/${c.pages[i].slug}`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  };
+  const close = useCallback(() => {
+    if (window.history.state?.calendarViewer) window.history.back();
+    else {
+      window.history.replaceState(null, "", "#calendar");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    }
+  }, []);
 
   if (!c.ready) {
     return (
@@ -305,9 +563,11 @@ function CalendarPage() {
 
   return (
     <main className="page">
+      <div className="cal-top">
+      <div className="cal-intro">
       <div className="page-head">
         <h1>Calendar {c.year}</h1>
-        <p>Twelve months, twelve photographs. Tap any page to view it larger.</p>
+        <p>Free to download and print. Tap any page to turn through the calendar.</p>
       </div>
       <div className="cal-actions">
         <a className="btn" href={calSrc(c.pdf)} download={c.pdf}>
@@ -319,17 +579,19 @@ function CalendarPage() {
           </a>
         )}
       </div>
+      <p className="cal-tip">For printing: single-sided, A3 for full size, or A4 with “fit to page”.</p>
+      </div>
+      <WallPreview pages={c.pages} year={c.year} onOpen={open} />
+      </div>
       <div className="cal-grid">
         {c.pages.map((p, i) => (
-          <button key={p.file} className="cal-page" onClick={() => setOpen(i)} aria-label={`View ${p.label}`}>
+          <button key={p.file} className="cal-page" onClick={() => open(i)} aria-label={`Open ${p.label}`}>
             <FadeImg src={calSrc(p.file)} width={1240} height={1754} alt="" loading="lazy" />
-            <span>{p.label}</span>
+            <span>{p.short || p.label}</span>
           </button>
         ))}
       </div>
-      {open !== null && (
-        <Lightbox list={c.pages} index={open} setIndex={setOpen} onClose={() => setOpen(null)} view={calendarView} />
-      )}
+      {openAt >= 0 && <CalendarViewer key={sub} pages={c.pages} start={openAt} onClose={close} />}
     </main>
   );
 }
@@ -511,7 +773,8 @@ function Footer() {
  * ---------------------------------------------------------------- */
 export default function App() {
   const hash = useHash();
-  const page = PAGES.includes(hash) ? hash : hash === "gallery" ? "gallery" : "home";
+  const [top, sub = ""] = hash.split("/");
+  const page = PAGES.includes(top) ? top : top === "gallery" ? "gallery" : "home";
   const isHome = page === "home" || page === "gallery";
 
   const [open, setOpen] = useState(null);
@@ -523,11 +786,11 @@ export default function App() {
   const scrollToGallery = () =>
     document.getElementById("gallery")?.scrollIntoView({ behavior: "smooth" });
 
-  // Scroll to the right place whenever the address changes.
+  // Scroll to the right place whenever the page changes.
   useEffect(() => {
-    if (hash === "gallery") requestAnimationFrame(scrollToGallery);
+    if (top === "gallery") requestAnimationFrame(scrollToGallery);
     else window.scrollTo(0, 0);
-  }, [hash]);
+  }, [top]);
 
   // Header sits transparently over the hero, then settles once you scroll past it.
   useEffect(() => {
@@ -554,7 +817,7 @@ export default function App() {
           <Gallery list={list} onOpen={setOpen} />
         </>
       ) : page === "calendar" ? (
-        <CalendarPage />
+        <CalendarPage sub={sub} />
       ) : page === "downloads" ? (
         <DownloadsPage />
       ) : page === "about" ? (
