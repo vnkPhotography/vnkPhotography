@@ -516,11 +516,10 @@ function CalendarViewer({ pages, start, onClose }) {
 /* ------------------------------------------------------------------
  * "On the wall": the calendar hanging on a wall. The wall, the binding and the
  * hanger are two pictures in public/calendar (wall-bg.jpg, wall-binding.png);
- * the month sheet sits between them, so in 2027 it shows the current month.
+ * the cover sheet sits between them.
  * ---------------------------------------------------------------- */
-function WallPreview({ pages, year, onOpen }) {
-  const now = new Date();
-  const i = now.getFullYear() === year ? now.getMonth() + 1 : 1; // pages[0] is the cover
+function WallPreview({ pages, onOpen }) {
+  const i = 0; // the cover; tapping it opens the calendar at the cover, then January follows
   const p = pages[i];
   return (
     <figure className="wall">
@@ -594,7 +593,7 @@ function CalendarPage({ sub }) {
         See all {c.pages.length} pages <span aria-hidden="true">↓</span>
       </button>
       </div>
-      <WallPreview pages={c.pages} year={c.year} onOpen={open} />
+      <WallPreview pages={c.pages} onOpen={open} />
       </div>
       <h2 className="cal-grid-title" id="cal-pages">All {c.pages.length} pages</h2>
       <div className="cal-grid">
